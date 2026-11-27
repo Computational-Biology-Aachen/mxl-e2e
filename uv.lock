@@ -1430,7 +1430,7 @@ dev = [
 
 [[package]]
 name = "mxlpy"
-version = "0.74.0"
+version = "0.75.0"
 source = { editable = "../../pkg-py/MxlPy" }
 dependencies = [
     { name = "dill" },
@@ -1486,6 +1486,7 @@ requires-dist = [
     { name = "salib", specifier = ">=1.5.1" },
     { name = "scipy", specifier = ">=1.14.1" },
     { name = "seaborn", specifier = ">=0.13.2" },
+    { name = "starlette", marker = "extra == 'lab'", specifier = ">=0.46" },
     { name = "sundials4py", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'sundials' or (platform_machine == 'AMD64' or platform_machine == 'x86') and sys_platform == 'win32' and extra == 'sundials' or sys_platform == 'darwin' and extra == 'sundials'", specifier = ">=7.9.0" },
     { name = "symbtools", specifier = ">=0.4.0" },
     { name = "sympy", specifier = ">=1.13.1" },
@@ -1497,15 +1498,17 @@ requires-dist = [
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'torch'", specifier = ">=2.5.1" },
     { name = "tqdm", specifier = ">=4.66.6" },
     { name = "typing-extensions", specifier = ">=4.12.2" },
+    { name = "uvicorn", marker = "extra == 'lab'", specifier = ">=0.34" },
     { name = "wadler-lindig", specifier = ">=0.1.7" },
     { name = "wasmtime", marker = "platform_machine != 'AMD64' and platform_machine != 'ARM64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64' and extra == 'native' or (platform_machine == 'AMD64' or platform_machine == 'ARM64') and ((sys_platform == 'darwin' and extra == 'native') or (sys_platform == 'linux' and extra == 'native')) or (platform_machine == 'aarch64' or platform_machine == 'x86_64') and ((sys_platform == 'darwin' and extra == 'native') or (sys_platform == 'win32' and extra == 'native')) or platform_machine == 'arm64' and ((sys_platform == 'linux' and extra == 'native') or (sys_platform == 'win32' and extra == 'native')) or sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra == 'native'", specifier = ">=30" },
     { name = "wasmtime", marker = "extra == 'native-wasm'", specifier = ">=30" },
 ]
-provides-extras = ["jax", "keras", "native", "native-wasm", "sr", "sundials", "tensorflow", "torch"]
+provides-extras = ["jax", "keras", "lab", "native", "native-wasm", "sr", "sundials", "tensorflow", "torch"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", specifier = ">=7.6.4" },
+    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "jupyter", specifier = ">=1.1.1" },
     { name = "line-profiler", specifier = ">=5.0.0" },
     { name = "mkdocs", specifier = ">=1.6.1,<2.0.0" },
