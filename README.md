@@ -20,6 +20,8 @@ Both exporters map names through the same canonical identifier rules (mxl-schema
 
 `maps/<slug>.json` list the ids green-sloth's hand-written models used where the generated id differs (old id → generated id); only ebenhoeh2014, hahn1987, matuszynska2019 and saadat2021 have one. Regeneration uses them to move green-sloth's own id references (`meta.ts`) to the generated ids; every other id is the same on both sides.
 
+**Phase 3, analyses** (`tests/test_analysis.py`): green-sloth exports each model's validations as an mxl-schemas analysis document (`scripts/export-analysis.ts`, green-sloth's `toAnalysisDocument`), and `mxlpy.analysis` executes it on the model's `model.mxl.json` and checks every golden series with `analysis.check` (max |sim − ref| / range(ref) within the series' tolerance, default 0.01). green-sloth's own engine is held to the same goldens, so both interpreters of the analysis language agree. One model: `uv run python -m e2e.analysis <slug>`. The full set takes about 20 minutes.
+
 **Known differences** live in `xfails.toml` (phase → model → check → reason) and become strict xfails: a difference that disappears turns the suite red until its entry is removed. Fix differences in the codegen and regenerate, never by hand-editing models.
 
 ## Running
