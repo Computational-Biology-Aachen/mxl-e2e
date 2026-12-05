@@ -6,7 +6,6 @@ agree on every analysis. See `e2e/analysis.py`.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,12 +26,7 @@ def analysis_dir(tmp_path_factory: pytest.TempPathFactory, worker_id: str) -> Pa
     return analysis.OUT
 
 
-# MXL_E2E_SHARD="i/n" runs the i-th of n shards (CI); MXL_E2E_FULL=1 every scan row.
-SLUGS = analysis.slugs(os.environ.get("MXL_E2E_SHARD"))
-
-
-@pytest.mark.parametrize("slug", xfails.params("analysis", SLUGS, "golden"))
+@pytest.mark.parametrize("slug", xfails.params("analysis", analysis.slugs(), "golden"))
 def test_goldens(slug: str, analysis_dir: Path) -> None:
-    full = os.environ.get("MXL_E2E_FULL") == "1"
-    if bad := analysis.failures(slug, analysis_dir, full=full):
+    if bad := analysis.failures(slug, analysis_dir):
         pytest.fail("\n".join(bad), pytrace=False)

@@ -14,11 +14,11 @@ name: e2e
 # 0-admin meta-repo layout the path dependencies expect.
 #
 # The suite runs as parallel jobs, one per test group (`plan`), each with
-# `pytest -n auto`: codegen (phases 1 and 2) and analyses (phase 3, in two
-# shards, `MXL_E2E_SHARD`). mxl-models
+# `pytest -n auto`: codegen (phases 1 and 2) and analyses (phase 3). mxl-models
 # skips the analyses: they execute green-sloth's model.mxl.json, not mxl-models.
 # A caller's `tests` input replaces the groups by one job running those tests.
-# Long scans are thinned (e2e/analysis.py) except in the nightly run.
+# The analyses run on MxlPy's Native integrator (`mxlpy[native]`), which makes
+# them ~10x faster than on Scipy.
 on:
   workflow_call:
     inputs:
@@ -60,7 +60,7 @@ jobs:
           TESTS: ${{ inputs.tests }}
         run: |
           codegen='{"name":"codegen","tests":"tests/test_roundtrip.py tests/test_greensloth.py"}'
-          analysis='{"name":"analysis 1/2","tests":"tests/test_analysis.py","shard":"1/2"},{"name":"analysis 2/2","tests":"tests/test_analysis.py","shard":"2/2"}'
+          analysis='{"name":"analysis","tests":"tests/test_analysis.py"}'
           if [ -n "$TESTS" ]; then
             groups=$(jq -cn --arg t "$TESTS" '[{name: "tests", tests: $t}]')
           elif [ "$REPO" = "$ORG/mxl-models" ]; then
@@ -158,8 +158,6 @@ jobs:
       - name: Run e2e tests
         working-directory: misc/mxl-e2e
         env:
-          MXL_E2E_FULL: ${{ github.event_name == 'schedule' && '1' || '' }}
-          MXL_E2E_SHARD: ${{ matrix.shard }}
           TESTS: ${{ matrix.tests }}
         # TESTS is a space-separated list of pytest targets, split on purpose.
         run: uv run pytest -n auto --dist load --maxschedchunk 1 -p no:cacheprovider -W ignore::RuntimeWarning --durations=15 $TESTS
@@ -168,6 +166,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-build-${{ strategy.job-index }}
+          name: e2e-build-${{ matrix.name }}
           path: misc/mxl-e2e/build/
           if-no-files-found: ignore
