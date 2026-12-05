@@ -100,6 +100,13 @@ jobs:
         working-directory: misc/mxl-e2e
         run: npm ci
 
+      # green-sloth sources imported by scripts/export-analysis.ts resolve bare
+      # specifiers (mxlweb-core, svelte) from pages/green-sloth upwards, and
+      # green-sloth's own node_modules isn't installed here. Expose mxl-e2e's at
+      # the workspace root, so they get the mxlweb-core checked out above.
+      - name: Expose e2e Node dependencies to green-sloth
+        run: ln -s "$GITHUB_WORKSPACE/misc/mxl-e2e/node_modules" "$GITHUB_WORKSPACE/node_modules"
+
       - name: Install uv
         uses: astral-sh/setup-uv@v8.2.0
 
