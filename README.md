@@ -20,7 +20,7 @@ Both exporters map names through the same canonical identifier rules (mxl-schema
 
 `maps/<slug>.json` list the ids green-sloth's hand-written models used where the generated id differs (old id → generated id); only ebenhoeh2014, hahn1987, matuszynska2019 and saadat2021 have one. Regeneration uses them to move green-sloth's own id references (`meta.ts`) to the generated ids; every other id is the same on both sides.
 
-**Phase 3, analyses** (`tests/test_analysis.py`): green-sloth exports each model's validations as an mxl-schemas analysis document (`scripts/export-analysis.ts`, green-sloth's `toAnalysisDocument`), and `mxlpy.analysis` executes it on the model's `model.mxl.json` and checks every golden series with `analysis.check` (max |sim − ref| / range(ref) within the series' tolerance, default 0.01). green-sloth's own engine is held to the same goldens, so both interpreters of the analysis language agree. One model: `uv run python -m e2e.analysis <slug>`. The full set takes about 20 minutes.
+**Phase 3, analyses** (`tests/test_analysis.py`): green-sloth exports each model's validations as an mxl-schemas analysis document (`scripts/export-analysis.ts`, green-sloth's `toAnalysisDocument`), and `mxlpy.analysis` executes it on the model's `model.mxl.json` and checks every golden series with `analysis.check` (max |sim − ref| / range(ref) within the series' tolerance, default 0.01). green-sloth's own engine is held to the same goldens, so both interpreters of the analysis language agree. Scans longer than 25 rows are checked at 25 evenly spaced rows (endpoints included), and their goldens at the same x: every scan point is its own steady state or simulation (saadat2021's two light/PGR5 scans alone took 23 minutes), and a few dozen points catch an interpreter difference as well as hundreds. green-sloth's validations keep the full scans; `MXL_E2E_FULL=1` (the nightly CI run) checks every row. One model: `uv run python -m e2e.analysis <slug> [--full]`.
 
 **Known differences** live in `xfails.toml` (phase → model → check → reason) and become strict xfails: a difference that disappears turns the suite red until its entry is removed. Fix differences in the codegen and regenerate, never by hand-editing models.
 
@@ -32,11 +32,13 @@ The repo expects the [0-admin](https://github.com/Computational-Biology-Aachen) 
 npm ci --prefix ../../pkg-js/mxlweb-core   # mxlweb-core's own deps
 npm ci
 uv sync
-uv run pytest
+uv run pytest -n auto --dist load --maxschedchunk 1
 ```
+
+The session fixtures build `build/` once, in the first worker, so `-n` is safe. The slowest analyses (`e2e/analysis.py` `SLOW`) alternate with fast ones, so every worker starts on one of them.
 
 Generated files land in `build/` (`build/roundtrip/<model>/{model.ts,model-gen.py}`, `build/greensloth/<slug>/{committed,generated}/…`).
 
 ## CI
 
-`.github/workflows/e2e.yml` runs nightly, on its own pushes and PRs, and as a reusable workflow that MxlPy, mxl-models, mxlweb-core and green-sloth call on their PRs and pushes to main: the calling repo is checked out at the PR's commit, every other repo at main. green-sloth only runs phase 2. The check is advisory, not a required status check.
+`.github/workflows/e2e.yml` runs nightly, on its own pushes and PRs, and as a reusable workflow that MxlPy, mxl-models, mxlweb-core and green-sloth call on their PRs and pushes to main: the calling repo is checked out at the PR's commit, every other repo at main. It runs one job per test group, each with `pytest -n auto`: `codegen` (phases 1 and 2) and two `analysis` shards (phase 3, `MXL_E2E_SHARD=i/2`, the slow models spread over both). mxl-models only runs `codegen` (the analyses execute green-sloth's `model.mxl.json`), green-sloth only phase 2 (its `tests` input). The check is advisory, not a required status check.

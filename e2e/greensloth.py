@@ -79,9 +79,14 @@ def generate(slug: str) -> tuple[str, str | None]:
         )
 
 
+def stage_dir(slug: str, *, generated: bool = False) -> Path:
+    """Where `stage` puts green-sloth's committed (or the generated) `model.ts`."""
+    return BUILD / "greensloth" / slug / ("generated" if generated else "committed")
+
+
 def stage(slug: str, *, generated: bool = False) -> Path:
     """Copy green-sloth's committed (or a freshly generated) `model.ts` and data sidecar into the build dir."""
-    out = BUILD / "greensloth" / slug / ("generated" if generated else "committed")
+    out = stage_dir(slug, generated=generated)
     out.mkdir(parents=True, exist_ok=True)
     (out / DATA_FILE).unlink(missing_ok=True)
     if generated:

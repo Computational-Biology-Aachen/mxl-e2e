@@ -19,9 +19,8 @@ exclude-newer-package = { mxlpy = false, mxlmodels = false }
 mxlmodels = { path = "../../pkg-py/mxl-models", editable = true }
 mxlpy = { path = "../../pkg-py/MxlPy", editable = true }
 
-# Run the suite serially (no `pytest -n`): the session fixtures write every
-# model into the shared `build/` tree and export them with one tsx call, so
-# parallel workers race on the same files and fail spuriously.
+# `pytest -n auto` is safe: the session fixtures build the shared `build/` tree
+# once, in the first worker (tests/conftest.py `build_once`).
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
