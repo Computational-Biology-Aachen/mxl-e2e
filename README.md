@@ -24,6 +24,8 @@ Both exporters map names through the same canonical identifier rules (mxl-schema
 
 **Known differences** live in `xfails.toml` (phase → model → check → reason) and become strict xfails: a difference that disappears turns the suite red until its entry is removed. Fix differences in the codegen and regenerate, never by hand-editing models.
 
+**Phase 3b, MxlPy == mxlweb-core** (`tests/test_analysis.py::test_mxlpy_equals_mxlweb_core`, `e2e/analysis_compare.py`): both run every analysis on the same C op-tree executor (mxl-solvers, MxlPy#296) with RADAU5 at solver rtol = atol = 1e-10, MxlPy through mxlpy-native, mxlweb-core through radau5.wasm (`scripts/run-analysis.ts`). Every scenario column must agree normwise, max |a − b| / max(max |b|, 1e-3) ≤ 1e-7 (differences below the solver atol always agree), at the grid points both compute. The two sides compile the right-hand side from different code, so their rounding differs and the solver carries that to about its tolerance; analyses where it grows further carry an entry in `OVERRIDES` with its bound, its reason and, for ill-conditioned fluxes, the columns it applies to. One model: `uv run python -m e2e.analysis_compare <slug>`.
+
 ## Running
 
 The repo expects the [0-admin](https://github.com/Computational-Biology-Aachen) meta-repo layout and tests the sibling working trees directly (`../../pkg-py/MxlPy`, `../../pkg-py/mxl-models`, `../../pkg-js/mxlweb-core`, `../../pages/green-sloth`), uncommitted changes included:
