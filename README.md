@@ -26,6 +26,8 @@ Both exporters map names through the same canonical identifier rules (mxl-schema
 
 **Phase 3b, MxlPy == mxlweb-core** (`tests/test_analysis.py::test_mxlpy_equals_mxlweb_core`, `e2e/analysis_compare.py`): both run every analysis on the same C op-tree executor (mxl-solvers, MxlPy#296) with RADAU5 at solver rtol = atol = 1e-10, MxlPy through mxlpy-native, mxlweb-core through radau5.wasm (`scripts/run-analysis.ts`). Every scenario column must agree normwise, max |a − b| / max(max |b|, 1e-3) ≤ 1e-7 (differences below the solver atol always agree), at the grid points both compute. The two sides compile the right-hand side from different code, so their rounding differs and the solver carries that to about its tolerance; analyses where it grows further carry an entry in `OVERRIDES` with its bound, its reason and, for ill-conditioned fluxes, the columns it applies to. One model: `uv run python -m e2e.analysis_compare <slug>`.
 
+**Phase 3c, fits** (`tests/test_fit.py`, `e2e/fit_compare.py`): MxlPy (`fit` with the native LM backend) and mxlweb-core (`buildTreeFit`, `scripts/run-fit.ts`) fit the same scenario conditions on real green-sloth models in the C op-tree fit from the same θ0. The data are MxlPy's predictions at θ_true with a fixed 2 % perturbation, and the residual scales are MxlPy's own. The converged θ must agree within a max relative error of 1e-4, and the residual norm within 1e-6 (relative). One case: `uv run python -m e2e.fit_compare <case>`.
+
 ## Running
 
 The repo expects the [0-admin](https://github.com/Computational-Biology-Aachen) meta-repo layout and tests the sibling working trees directly (`../../pkg-py/MxlPy`, `../../pkg-py/mxl-models`, `../../pkg-js/mxlweb-core`, `../../pages/green-sloth`), uncommitted changes included:
