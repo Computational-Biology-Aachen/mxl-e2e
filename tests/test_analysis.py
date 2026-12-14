@@ -50,3 +50,23 @@ def test_mxlpy_equals_mxlweb_core(slug: str, mxlweb_dir: Path) -> None:
     """Same C executor and solver on both sides: every column within 1e-7 (normwise)."""
     if bad := analysis_compare.failures(slug, mxlweb_dir):
         pytest.fail("\n".join(bad), pytrace=False)
+
+
+def test_stage_chain_with_edits(
+    mxlweb_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """zhu2009 fig2 clamps RuBP in its middle stage: one C call per side, same numbers.
+
+    The edit is a structure switch inside the op tree (OT_SWITCH) on both
+    sides; MxlPy must not fall back to its Python executor for it.
+    """
+    from mxlpy.analysis import _ops  # noqa: PLC0415
+
+    def python(*_: object, **__: object) -> None:
+        msg = "the stage chain ran in MxlPy's Python executor"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(_ops.Executor, "_integrate", python)
+    worst, bad = analysis_compare.compared("zhu2009", mxlweb_dir)["fig2"]
+    assert not bad, bad
+    assert worst <= analysis_compare.BOUND
