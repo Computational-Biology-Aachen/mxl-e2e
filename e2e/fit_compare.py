@@ -18,8 +18,11 @@ scenarios), whose edits MxlPy's condition path expects in the model it gets
 with ‖r‖ the 2-norm of the scaled residuals at the converged θ: mxlweb-core's
 from C, MxlPy's from its Python executor at its θ (the same rows, data and
 scales). The residual scales are the ones MxlPy's tree fit uses
-(`TreeFit.target_scale`, a joint fit's weights), handed to mxlweb-core, so
-both minimise the same sum of squares.
+(`TreeFit.target_scale`, a joint fit's weights; for a host condition the
+scale its residual rows carry), handed to mxlweb-core, so both minimise the
+same sum of squares. `ebenhoeh2014-moving` has a moving switch time (a step
+duration over a fitted parameter, crossing an observation during the fit):
+a host experiment both sides re-lower at every θ and run on the C executor.
 
     systemd-run --user --scope -p MemoryMax=8G -p RuntimeMaxSec=600 \
         uv run python -m e2e.fit_compare
@@ -144,6 +147,49 @@ CASES = {
         theta=["kf_atp_synthase", "kcat_fnr", "kf_cyclic_electron_flow"],
         true_factor=1.2,
     ),
+    # a moving switch time: the first step lasts 18 kf_cyclic_electron_flow
+    # (18 at θ0, 21.6 at θ_true), so the boundary crosses the observation at
+    # 20 during the fit; MxlPy and mxlweb-core re-lower it at every θ (a
+    # host experiment run on the C executor), next to a tree condition;
+    # kf_atp_synthase is left out: this design barely determines it
+    "ebenhoeh2014-moving": Case(
+        slug="ebenhoeh2014",
+        scenarios={
+            "ref": {
+                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
+                "parameters": {"PPFD": 300},
+                "simulate": {"kind": "timeCourse", "tEval": [5, 10, 20, 30]},
+            },
+            "switch": {
+                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
+                "simulate": {
+                    "kind": "protocol",
+                    "steps": [
+                        {
+                            "duration": {
+                                "type": "Mul",
+                                "children": [
+                                    {"type": "Num", "value": 18},
+                                    {
+                                        "type": "Name",
+                                        "value": "param.kf_cyclic_electron_flow",
+                                    },
+                                ],
+                            },
+                            "set": {"PPFD": 300},
+                        },
+                        {"duration": 20, "set": {"PPFD": 1000}},
+                    ],
+                },
+            },
+        },
+        conditions=[
+            ("ref", [5.0, 10.0, 20.0, 30.0], ["ATP", "NADPH"]),
+            ("switch", [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0], ["ATP", "NADPH"]),
+        ],
+        theta=["kcat_fnr", "kf_cyclic_electron_flow"],
+        true_factor=1.2,
+    ),
 }
 
 
@@ -196,8 +242,11 @@ def _fit_mxlpy(
     seen: list[Any] = []
     original = _native._run_tree  # noqa: SLF001
 
+    parts: list[Any] = []
+
     def spy(tree: Any, *args: Any, **kwargs: Any) -> Any:
         seen.append(tree)
+        parts.append(args[1])
         return original(tree, *args, **kwargs)
 
     _native._run_tree = spy  # noqa: SLF001
@@ -226,10 +275,48 @@ def _fit_mxlpy(
     if res is None:
         msg = f"{case.slug}: MxlPy's fit failed"
         raise RuntimeError(msg)
-    if len(seen) != 1 or seen[0].hosts:
-        msg = f"{case.slug}: MxlPy didn't fit in the compiled tree alone"
+    # moving conditions are native hosts (re-lowered at every θ, run in C);
+    # any other host would run in Python
+    if len(seen) != 1 or any(not h.native for h in seen[0].hosts):
+        msg = f"{case.slug}: MxlPy didn't fit in the compiled tree and native hosts"
         raise RuntimeError(msg)
-    return {k: float(res[1][k]) for k in case.theta}, list(seen[0].target_scale)
+    tree = seen[0]
+    theta = {k: float(res[1][k]) for k in case.theta}
+    scale = dict(zip(tree.targets, tree.target_scale, strict=True))
+    for h in tree.hosts:
+        scale |= _host_scales(case, h.index, parts[0][h.index], theta, data[h.index])
+    scales = [
+        float(scale[k, c])
+        for k, (_, _, columns) in enumerate(case.conditions)
+        for c in columns
+    ]
+    return theta, scales
+
+
+def _host_scales(
+    case: Case, k: int, part: Any, theta: dict[str, float], data: Any
+) -> dict[tuple[int, str], float]:
+    """A host condition's residual scales: (model - data) / its rows at θ.
+
+    The rows are its residuals in the fit (`sqrt(factor) * residuals`, the
+    loss's own scaling, e.g. sqrt(n) for mean_squared), time-major.
+    """
+    residual, _, factor = part
+    rows = np.sqrt(factor) * np.asarray(residual.residuals(theta), dtype=float)
+    model = _model(case)
+    model.update_parameters(theta)
+    [pred] = _observed(
+        Case(case.slug, case.scenarios, [case.conditions[k]], case.theta),
+        model,
+        _scenarios(case),
+    )
+    out = {}
+    n_cols = len(data.columns)
+    for j, c in enumerate(data.columns):
+        diff = pred[c].to_numpy() - data[c].to_numpy()
+        r = rows[j::n_cols]
+        out[k, c] = float(np.linalg.norm(diff) / np.linalg.norm(r))
+    return out
 
 
 def _residual_norm(
@@ -248,6 +335,36 @@ def _residual_norm(
     return float(np.sqrt(sq))
 
 
+_OPS = {"Add": " + ", "Sub": " - ", "Mul": " * ", "Div": " / "}
+
+
+def _text(node: Any) -> Any:
+    """An mxl-schemas expression (JSON AST) as mxlweb-core's string; numbers stay."""
+    if not isinstance(node, dict):
+        return node
+    match node["type"]:
+        case "Num":
+            return repr(node["value"])
+        case "Name":
+            return node["value"]
+        case op if op in _OPS:
+            return "(" + _OPS[op].join(str(_text(c)) for c in node["children"]) + ")"
+    msg = f"no text for {node['type']}"
+    raise ValueError(msg)
+
+
+def _ts_scenarios(scenarios: dict[str, Any]) -> dict[str, Any]:
+    """`scenarios` with mxlweb-core's string step durations."""
+    out = {}
+    for k, s in scenarios.items():
+        sim = s.get("simulate")
+        if sim is not None and sim["kind"] == "protocol":
+            steps = [st | {"duration": _text(st["duration"])} for st in sim["steps"]]
+            s = s | {"simulate": sim | {"steps": steps}}  # noqa: PLW2901
+        out[k] = s
+    return out
+
+
 def _fit_mxlweb(
     name: str,
     case: Case,
@@ -261,7 +378,7 @@ def _fit_mxlweb(
     t = iter(scales)
     spec = {
         "slug": case.slug,
-        "scenarios": case.scenarios,
+        "scenarios": _ts_scenarios(case.scenarios),
         "conditions": [
             {
                 "name": f"c{k}",
