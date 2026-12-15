@@ -19,6 +19,14 @@ One model at a time, with limits:
 
     systemd-run --user --scope -p MemoryMax=8G -p RuntimeMaxSec=1800 \
         uv run python -m e2e.analysis_compare zhu2009
+
+Besides green-sloth's analyses, `stage_chain_compared` runs one stage chain
+(cpbl-admin#10 case 1) on a model of its own whose right-hand side reads
+time, with structure edits: every stage is returned, each integrating on its
+own clock from 0 with its output times shifted by the previous stages' ends,
+and the earlier stage's end row kept at each boundary (the later stage's
+first row dropped). Both MxlPy's `analysis.execute` and its fit-condition
+path (`_conditions.simulate`) are compared with mxlweb-core, all rows.
 """
 
 from __future__ import annotations
@@ -34,13 +42,17 @@ from typing import TYPE_CHECKING
 import mxlpy
 import numpy as np
 from mxlpy import analysis
+from mxlpy.analysis import _conditions
 from mxlpy.integrators import Native
+from mxlpy.runners import KineticRunner
 
 from e2e.greensloth import GREENSLOTH_MODELS
-from e2e.pipeline import BUILD, ROOT
+from e2e.pipeline import BUILD, ROOT, generate_ts
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pandas as pd
 
 OUT = BUILD / "analysis-compare"
 TOL = 1e-10
@@ -115,8 +127,12 @@ OVERRIDES: dict[str, tuple[Override, ...]] = {
 }
 
 
-def export(only: list[str] | None = None) -> Path:
-    """mxlweb-core's run of every model's analyses, `<slug>/<analysis>.mxlweb.json` in `OUT`."""
+def export(
+    only: list[str] | None = None,
+    models: Path = GREENSLOTH_MODELS,
+    out: Path = OUT,
+) -> Path:
+    """mxlweb-core's run of every model's analyses, `<slug>/<analysis>.mxlweb.json` in `out`."""
     subprocess.run(  # noqa: S603
         [  # noqa: S607
             "npm",
@@ -124,14 +140,14 @@ def export(only: list[str] | None = None) -> Path:
             "--silent",
             "run-analysis",
             "--",
-            str(GREENSLOTH_MODELS),
-            str(OUT),
+            str(models),
+            str(out),
             *(only or []),
         ],
         cwd=ROOT,
         check=True,
     )
-    return OUT
+    return out
 
 
 def error(a: np.ndarray, b: np.ndarray) -> float:
@@ -194,6 +210,143 @@ def compared(slug: str, out: Path = OUT) -> dict[str, tuple[float, list[str]]]:
                     bad.append(f"{name}.{c}: {e:.2e}")
         report[a.id] = (worst, bad)
     return report
+
+
+def _frame_errors(
+    name: str, frame: pd.DataFrame, cols: dict[str, list[float | None]]
+) -> tuple[float, list[str]]:
+    """`frame` (time = its index) against mxlweb-core's columns: max error, misses."""
+    worst, bad = 0.0, []
+    ours = {"time": frame.index.to_numpy(dtype=float)} | {
+        c: frame[c].to_numpy(dtype=float) for c in frame.columns
+    }
+    for c, values in ours.items():
+        if c not in cols:
+            bad.append(f"{name}.{c}: missing in mxlweb-core")
+            continue
+        b = np.array([np.nan if v is None else v for v in cols[c]], dtype=float)
+        e = error(values, b)
+        worst = max(worst, e)
+        if not e <= BOUND:
+            bad.append(f"{name}.{c}: {e:.2e}")
+    return worst, bad
+
+
+# cpbl-admin#10 case 1: a stage chain on a model reading time, with edits
+STAGES_SLUG = "stage-chain"
+STAGES_MODELS = BUILD / "analysis-compare-models"
+
+
+def _forcing(a: float, t: float) -> float:
+    return a * t
+
+
+def _flux(k: float, x: float, r: float, y: float) -> float:
+    return k * x - r * y
+
+
+def stage_model() -> mxlpy.Model:
+    """An isomer pair y <-> x with an input a * time on x (its stages' clocks matter)."""
+    m = mxlpy.Model()
+    m.add_parameters({"r": 0.25, "k": 0.5, "a": 0.4})
+    m.add_variables({"y": 0.0, "x": 4.0})
+    m.add_reaction(
+        "v", _flux, args=["k", "x", "r", "y"], stoichiometry={"x": -1, "y": 1}
+    )
+    m.add_reaction("u", _forcing, args=["a", "time"], stoichiometry={"x": 1})
+    return m
+
+
+def _grid(t_end: float, n: int) -> list[float]:
+    return [float(t) for t in np.linspace(0.0, t_end, n)]
+
+
+# The middle stage clamps y (a variable becomes a parameter), the last adds
+# y back and a parameter m
+STAGE_ENDS = (2.0, 1.0, 3.0)
+STAGES: dict[str, object] = {
+    "id": "stages",
+    "title": "A stage chain with edits on a model reading time",
+    "scenarios": {
+        "chain": {
+            "parameters": {"k": 0.6},
+            "stages": [
+                {"simulate": {"kind": "timeCourse", "tEval": _grid(2.0, 11)}},
+                {
+                    "edits": [{"clampVariable": "y", "to": 0.5}],
+                    "simulate": {"kind": "timeCourse", "tEval": _grid(1.0, 6)},
+                },
+                {
+                    "edits": [{"addParameter": "m", "value": 3.0}],
+                    "simulate": {"kind": "timeCourse", "tEval": _grid(3.0, 16)},
+                },
+            ],
+        }
+    },
+    "plots": [],
+}
+
+
+def _stage_times() -> list[float]:
+    """The chain's output times: each stage's shifted, later stages' first dropped."""
+    times: list[float] = []
+    offset = 0.0
+    for i, stage in enumerate(STAGES["scenarios"]["chain"]["stages"]):  # type: ignore[index]
+        grid = [t + offset for t in stage["simulate"]["tEval"]]
+        times += grid if i == 0 else grid[1:]
+        offset = grid[-1]
+    return times
+
+
+def _same_times(got: object, want: list[float]) -> bool:
+    t = np.asarray(got, dtype=float)
+    return t.shape == (len(want),) and bool(np.allclose(t, want, rtol=0, atol=1e-12))
+
+
+def stage_chain_compared(out: Path = OUT) -> tuple[float, list[str]]:
+    """`STAGES` on both sides: the max error over its columns and what misses.
+
+    MxlPy runs it twice (`analysis.execute`, `_conditions.simulate`); both must
+    have every stage's rows at the shifted output times and meet `BOUND`
+    against mxlweb-core in every column, the boundary rows included.
+    """
+    model_dir = STAGES_MODELS / STAGES_SLUG
+    generate_ts(stage_model, model_dir)
+    if (err := model_dir / "generate-error.txt").exists():
+        return np.inf, [f"model.ts: {err.read_text()}"]
+    (model_dir / "validation.ts").write_text(
+        'import type { Validation } from "@computational-biology-aachen/mxlweb-core/analysis";\n\n'
+        f"export const validations: Validation[] = [{json.dumps(STAGES, indent=1)}];\n"
+    )
+    export([STAGES_SLUG], models=STAGES_MODELS, out=out)
+    other = json.loads((out / STAGES_SLUG / "stages.mxlweb.json").read_text())
+    if "error" in other:
+        return np.inf, [f"mxlweb-core: {other['error']}"]
+    cols = other["chain"]
+
+    doc = {k: v for k, v in STAGES.items() if k != "plots"}
+    [a] = analysis.from_file({"kind": "analysis", "analyses": [doc]})
+    integrator = partial(Native, method="Radau", rtol=TOL, atol=TOL)
+    executed = analysis.execute(stage_model(), a, integrator=integrator).scenarios
+    condition = _conditions.simulate(
+        stage_model(), a.scenarios["chain"], None, KineticRunner(integrator=integrator)
+    ).unwrap_or_err()
+    want = _stage_times()
+    worst, bad = 0.0, []
+    for side, frame in (
+        ("execute", executed["chain"]),
+        ("simulate", condition.get_combined()),
+    ):
+        if frame is None:
+            bad.append(f"{side}: failed")
+            continue
+        if not _same_times(frame.index, want):
+            bad.append(f"{side}: output times {frame.index.tolist()} != {want}")
+        w, b = _frame_errors(f"{side}.chain", frame, cols)
+        worst, bad = max(worst, w), bad + b
+    if not _same_times(cols.get("time", []), want):
+        bad.append(f"mxlweb-core: output times {cols.get('time')} != {want}")
+    return worst, bad
 
 
 def failures(slug: str, out: Path = OUT) -> list[str]:

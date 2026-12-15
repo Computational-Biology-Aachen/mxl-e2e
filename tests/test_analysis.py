@@ -70,3 +70,15 @@ def test_stage_chain_with_edits(
     worst, bad = analysis_compare.compared("zhu2009", mxlweb_dir)["fig2"]
     assert not bad, bad
     assert worst <= analysis_compare.BOUND
+
+
+def test_stage_chain_on_own_clocks(tmp_path: Path) -> None:
+    """A stage chain with edits on a model reading time (cpbl-admin#10 case 1).
+
+    MxlPy (`analysis.execute` and `_conditions.simulate`) and mxlweb-core return
+    every stage's rows at the shifted output times, each stage on its own clock,
+    the earlier stage's end row at each boundary: every column within BOUND.
+    """
+    worst, bad = analysis_compare.stage_chain_compared(tmp_path)
+    assert not bad, bad
+    assert worst <= analysis_compare.BOUND
