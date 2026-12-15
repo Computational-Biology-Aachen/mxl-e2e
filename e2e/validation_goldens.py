@@ -709,14 +709,14 @@ def _exported_model(model: str) -> types.ModuleType:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "model.py"
         subprocess.run(  # noqa: S603
-            [
+            [  # noqa: S607
                 "npx",
                 "vite-node",
                 "scripts/export-validation.ts",
                 "--model",
                 model,
                 str(out),
-            ],  # noqa: S607
+            ],
             cwd=MODELS.parents[2],
             check=True,
             capture_output=True,
