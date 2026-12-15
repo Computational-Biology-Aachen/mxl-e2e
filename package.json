@@ -10,7 +10,8 @@
     "export-mxl-json": "tsx --conditions=svelte scripts/export-mxl-json.ts",
     "export-analysis": "tsx --conditions=svelte scripts/export-analysis.ts",
     "run-analysis": "tsx --conditions=svelte scripts/run-analysis.ts",
-    "run-fit": "tsx --conditions=svelte scripts/run-fit.ts"
+    "run-fit": "tsx --conditions=svelte scripts/run-fit.ts",
+    "run-sensitivities": "tsx --conditions=svelte scripts/run-sensitivities.ts"
   },
   "dependencies": {
     "@computational-biology-aachen/mxlweb-core": "file:../../pkg-js/mxlweb-core"
