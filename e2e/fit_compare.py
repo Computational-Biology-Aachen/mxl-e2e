@@ -7,7 +7,10 @@ Levenberg-Marquardt with forward sensitivities): MxlPy through mxlpy-native
 `scripts/run-fit.ts`). Each case is a real green-sloth / mxl-models model with
 scenarios sharing a `from` prefix and a steady pre-run; its data are MxlPy's
 predictions at θ_true with a fixed multiplicative perturbation (so the optimum
-has a nonzero residual). Both start from the same θ0, and
+has a nonzero residual). `matuszynska2016-clamped` fits an edit-only
+scenario (a structure edit on the root; MxlPy rejects stage chains as fit
+scenarios), whose edits MxlPy's condition path expects in the model it gets
+(`apply_edits`, as its fit does). Both start from the same θ0, and
 
     max_r |θ_py - θ_ts| / |θ_ts|                   <=  1e-4
     |‖r‖_py - ‖r‖_ts| / ‖r‖_ts                     <=  1e-6
@@ -35,6 +38,7 @@ import mxlpy
 import numpy as np
 from mxlpy import analysis, fit
 from mxlpy.analysis import _conditions
+from mxlpy.analysis._model import apply_edits
 from mxlpy.fit import _native
 from mxlpy.fit._problem import setup_problem
 from mxlpy.integrators import Native
@@ -89,6 +93,30 @@ CASES = {
         ],
         theta=["k_Cytb6f", "k_ATPsynth", "k_deprot"],
     ),
+    # an edit-only scenario (cpbl-admin#10 case 2; MxlPy fits reject stage
+    # chains): PsbS clamped (a variable becomes a parameter), continued in
+    # high light
+    "matuszynska2016-clamped": Case(
+        slug="matuszynska2016",
+        scenarios={
+            "clamped": {
+                "edits": [{"clampVariable": "psbs_de", "to": 0.5}],
+                "parameters": {"PPFD": 500},
+                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 0}}],
+                "simulate": {"kind": "timeCourse", "tEval": TIMES},
+            },
+            "high": {
+                "from": "clamped",
+                "parameters": {"PPFD": 1500},
+                "simulate": {"kind": "timeCourse", "tEval": TIMES},
+            },
+        },
+        conditions=[
+            ("clamped", TIMES, ["pq_red", "atp"]),
+            ("high", [t + 60 for t in TIMES], ["pq_red", "atp"]),
+        ],
+        theta=["k_Cytb6f", "k_ATPsynth", "k_leak"],
+    ),
     # a light protocol (SETs inside the run), continued in dim light
     "ebenhoeh2014": Case(
         slug="ebenhoeh2014",
@@ -138,7 +166,10 @@ def _observed(case: Case, model: Any, scenarios: dict[str, Any]) -> list[Any]:
     """Each condition's columns of `model` at its output times."""
     out = []
     for sid, times, columns in case.conditions:
-        res = _conditions.simulate(model, scenarios[sid], np.asarray(times), _runner())
+        # the condition path runs on the fit's model, the root's edits applied
+        root = scenarios[sid].chain()[0]
+        edited = apply_edits(model, root.edits, root.data)
+        res = _conditions.simulate(edited, scenarios[sid], np.asarray(times), _runner())
         # the run's frame starts at its first output time; the data rows only
         out.append(res.unwrap_or_err().get_variables().loc[times, columns])
     return out
@@ -218,11 +249,15 @@ def _residual_norm(
 
 
 def _fit_mxlweb(
-    case: Case, data: list[Any], theta0: dict[str, float], scales: list[float]
+    name: str,
+    case: Case,
+    data: list[Any],
+    theta0: dict[str, float],
+    scales: list[float],
 ) -> dict[str, Any]:
     OUT.mkdir(parents=True, exist_ok=True)
-    spec_path = OUT / f"{case.slug}.case.json"
-    out_path = OUT / f"{case.slug}.mxlweb.json"
+    spec_path = OUT / f"{name}.case.json"
+    out_path = OUT / f"{name}.mxlweb.json"
     t = iter(scales)
     spec = {
         "slug": case.slug,
@@ -278,7 +313,7 @@ def compared(name: str) -> dict[str, Any]:
         for k, f in enumerate(_observed(case, at_truth, _scenarios(case)))
     ]
     theta_py, scales = _fit_mxlpy(case, data, values)
-    ts = _fit_mxlweb(case, data, values, scales)
+    ts = _fit_mxlweb(name, case, data, values, scales)
     if "error" in ts:
         msg = f"{name}: mxlweb-core: {ts['error']}"
         raise RuntimeError(msg)
