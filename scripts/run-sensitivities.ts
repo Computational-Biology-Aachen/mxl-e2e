@@ -7,8 +7,9 @@
  *
  * `adjoint`: `adjointTree`'s taped call of every scenario (MxlPy
  * `scenario_pullback`), cotangents per scenario by (time × observable)
- * onto its rows (`rowCotangents`), one backward, dθ summed onto the `wrt`
- * names (`wrtGradient`): {gradient}. `forward`: `forwardChain` of scenario
+ * onto its rows (`rowCotangents`), one backward, pulled back through the
+ * roots' host-side starts onto the `wrt` names (`adjointGradient`):
+ * {gradient}. `forward`: `forwardChain` of scenario
  * `run` (MxlPy `_conditions.sensitivities`), per call (node of the `from`
  * chain) its end state: {calls: [{node, varNames, x, s}]}, `s` nWrt rows of
  * dx/dθ in `wrt` order.
@@ -33,10 +34,10 @@ import { runTreeAdjoint } from "@computational-biology-aachen/mxlweb-core/backen
 import {
   type Cotangent,
   rowCotangents,
-  wrtGradient,
 } from "../node_modules/@computational-biology-aachen/mxlweb-core/src/analysis/pullback.ts";
 import { editedModel } from "../node_modules/@computational-biology-aachen/mxlweb-core/src/analysis/run.ts";
 import {
+  adjointGradient,
   adjointTree,
   forwardChain,
 } from "../node_modules/@computational-biology-aachen/mxlweb-core/src/analysis/sensitivities.ts";
@@ -100,8 +101,9 @@ async function run() {
       tree.order.map((p) => p.node.id),
       spec.cotangents ?? {},
     );
-    const { grad } = adjoint.backward(rows);
-    return { gradient: wrtGradient(tree.req.theta!, grad, spec.wrt) };
+    return {
+      gradient: adjointGradient(tree, adjoint.backward(rows), spec.wrt),
+    };
   } finally {
     adjoint.free();
   }

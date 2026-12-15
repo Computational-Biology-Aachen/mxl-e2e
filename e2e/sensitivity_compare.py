@@ -15,11 +15,11 @@ over its numbers. Cases (cpbl-admin#10):
   middle stage clamps y, the last adds a parameter m), a second root and its
   `from` child setting a θ parameter, taped in one call (`adjointTree`),
   cotangents per scenario by (time x column) onto its rows
-  (`rowCotangents`), one backward, θ summed onto names (`wrtGradient`);
-  MxlPy's reference is `scenario_pullback` (its `discrete_adjoint` in C).
-  The numbers: the gradient over `wrt`. No root sets a `wrt` parameter
-  itself (scenario `parameters` on a root): mxlweb-core's `wrtGradient`
-  doesn't pull those host-side sets back yet, MxlPy does.
+  (`rowCotangents`), one backward, pulled back through the roots'
+  host-side starts onto names (`adjointGradient`), a third root setting
+  `wrt` parameters itself (k to a number, d to `2 * param.r`); MxlPy's
+  reference is `scenario_pullback` (its `discrete_adjoint` in C). The
+  numbers: the gradient over `wrt`.
 - `duration`: forward sensitivities of a protocol whose first step lasts
   `2 * param.k` (a moving step boundary read by a `wrt` parameter, `opTau`),
   continued by a `from` child. mxlweb-core's `forwardChain` (one call per node
@@ -97,15 +97,17 @@ def pulse_model() -> mxlpy.Model:
     return m
 
 
-# mxl-schemas' expression tree (MxlPy) of `2 * param.k`, mxlweb-core's
-# string syntax in `_mxlweb`
-DURATION: dict[str, Any] = {
-    "type": "Mul",
-    "children": [
-        {"type": "Num", "value": 2.0},
-        {"type": "Name", "value": "param.k"},
-    ],
-}
+def _twice(name: str) -> dict[str, Any]:
+    """mxl-schemas' expression tree (MxlPy) of `2 * name`; `_mxlweb` sends it
+    in mxlweb-core's string syntax."""
+    return {
+        "type": "Mul",
+        "children": [{"type": "Num", "value": 2.0}, {"type": "Name", "value": name}],
+    }
+
+
+DURATION = _twice("param.k")
+TWICE_R = _twice("param.r")
 
 
 def _text(node: dict[str, Any]) -> str:
@@ -168,6 +170,10 @@ CASES = {
                 "from": "plain",
                 "parameters": {"k": 0.9},
                 "simulate": {"kind": "timeCourse", "tEval": _grid(2.0, 5)},
+            },
+            "set": {
+                "parameters": {"k": 0.6, "d": TWICE_R},
+                "simulate": {"kind": "timeCourse", "tEval": _grid(3.0, 7)},
             },
         },
         wrt=["k", "r", "d"],
