@@ -22,7 +22,9 @@ scales). The residual scales are the ones MxlPy's tree fit uses
 scale its residual rows carry), handed to mxlweb-core, so both minimise the
 same sum of squares. `ebenhoeh2014-moving` has a moving switch time (a step
 duration over a fitted parameter, crossing an observation during the fit):
-a host experiment both sides re-lower at every θ and run on the C executor.
+a host experiment both sides re-lower at every θ and run on the C executor;
+`ebenhoeh2014-moving-derived` observes a derived value there. In
+`ebenhoeh2014-readd` the prefix drops a fitted parameter for one stage.
 
     systemd-run --user --scope -p MemoryMax=8G -p RuntimeMaxSec=600 \
         uv run python -m e2e.fit_compare
@@ -75,6 +77,37 @@ class Case:
 
 
 TIMES = [1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0]
+KCAT_FNR_FIXED = 350.0
+# the first step lasts 18 kf_cyclic_electron_flow
+_MOVING: dict[str, Any] = {
+    "ref": {
+        "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
+        "parameters": {"PPFD": 300},
+        "simulate": {"kind": "timeCourse", "tEval": [5, 10, 20, 30]},
+    },
+    "switch": {
+        "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
+        "simulate": {
+            "kind": "protocol",
+            "steps": [
+                {
+                    "duration": {
+                        "type": "Mul",
+                        "children": [
+                            {"type": "Num", "value": 18},
+                            {
+                                "type": "Name",
+                                "value": "param.kf_cyclic_electron_flow",
+                            },
+                        ],
+                    },
+                    "set": {"PPFD": 300},
+                },
+                {"duration": 20, "set": {"PPFD": 1000}},
+            ],
+        },
+    },
+}
 CASES = {
     "matuszynska2016": Case(
         slug="matuszynska2016",
@@ -154,38 +187,62 @@ CASES = {
     # kf_atp_synthase is left out: this design barely determines it
     "ebenhoeh2014-moving": Case(
         slug="ebenhoeh2014",
-        scenarios={
-            "ref": {
-                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
-                "parameters": {"PPFD": 300},
-                "simulate": {"kind": "timeCourse", "tEval": [5, 10, 20, 30]},
-            },
-            "switch": {
-                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
-                "simulate": {
-                    "kind": "protocol",
-                    "steps": [
-                        {
-                            "duration": {
-                                "type": "Mul",
-                                "children": [
-                                    {"type": "Num", "value": 18},
-                                    {
-                                        "type": "Name",
-                                        "value": "param.kf_cyclic_electron_flow",
-                                    },
-                                ],
-                            },
-                            "set": {"PPFD": 300},
-                        },
-                        {"duration": 20, "set": {"PPFD": 1000}},
-                    ],
-                },
-            },
-        },
+        scenarios=_MOVING,
         conditions=[
             ("ref", [5.0, 10.0, 20.0, 30.0], ["ATP", "NADPH"]),
             ("switch", [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0], ["ATP", "NADPH"]),
+        ],
+        theta=["kcat_fnr", "kf_cyclic_electron_flow"],
+        true_factor=1.2,
+    ),
+    # the moving condition observes a derived value: its derivative on the
+    # re-lowered run comes from compiled partials on both sides (NADPH or NADP
+    # instead of ATP don't determine θ under the perturbation)
+    "ebenhoeh2014-moving-derived": Case(
+        slug="ebenhoeh2014",
+        scenarios=_MOVING,
+        conditions=[
+            ("ref", [5.0, 10.0, 20.0, 30.0], ["ATP", "NADPH"]),
+            (
+                "switch",
+                [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0],
+                ["ATP", "Plastoquinone_reduced"],
+            ),
+        ],
+        theta=["kcat_fnr", "kf_cyclic_electron_flow"],
+        true_factor=1.2,
+    ),
+    # a fitted parameter an edit of the prefix drops (a constant 30 % below
+    # its value) and the next stage has again: C writes θ into the switch
+    # back, so it is a tree condition on both sides
+    "ebenhoeh2014-readd": Case(
+        slug="ebenhoeh2014",
+        scenarios={
+            "staged": {
+                "pre": [{"kind": "steadyState", "tol": SS_TOL, "set": {"PPFD": 100}}],
+                "parameters": {"PPFD": 300},
+                "stages": [
+                    {"simulate": {"kind": "timeCourse", "tEval": [0, 10]}},
+                    {
+                        "edits": [
+                            {
+                                "parameterToAssignment": "kcat_fnr",
+                                "to": {"type": "Num", "value": KCAT_FNR_FIXED},
+                            }
+                        ],
+                        "simulate": {"kind": "timeCourse", "tEval": [0, 10]},
+                    },
+                    {"simulate": {"kind": "timeCourse", "tEval": [0, 2]}},
+                ],
+            },
+            "after": {
+                "from": "staged",
+                "parameters": {"PPFD": 1000},
+                "simulate": {"kind": "timeCourse", "tEval": [1, 2, 5, 10, 20]},
+            },
+        },
+        conditions=[
+            ("after", [23.0, 24.0, 27.0, 32.0, 42.0], ["ATP", "NADPH"]),
         ],
         theta=["kcat_fnr", "kf_cyclic_electron_flow"],
         true_factor=1.2,
@@ -217,7 +274,7 @@ def _observed(case: Case, model: Any, scenarios: dict[str, Any]) -> list[Any]:
         edited = apply_edits(model, root.edits, root.data)
         res = _conditions.simulate(edited, scenarios[sid], np.asarray(times), _runner())
         # the run's frame starts at its first output time; the data rows only
-        out.append(res.unwrap_or_err().get_variables().loc[times, columns])
+        out.append(res.unwrap_or_err().get_combined().loc[times, columns])
     return out
 
 
@@ -354,13 +411,25 @@ def _text(node: Any) -> Any:
 
 
 def _ts_scenarios(scenarios: dict[str, Any]) -> dict[str, Any]:
-    """`scenarios` with mxlweb-core's string step durations."""
+    """`scenarios` with mxlweb-core's string step durations and edit expressions."""
     out = {}
     for k, s in scenarios.items():
         sim = s.get("simulate")
         if sim is not None and sim["kind"] == "protocol":
             steps = [st | {"duration": _text(st["duration"])} for st in sim["steps"]]
             s = s | {"simulate": sim | {"steps": steps}}  # noqa: PLW2901
+        if "stages" in s:
+            stages = [
+                st
+                | {
+                    "edits": [
+                        e | ({"to": _text(e["to"])} if "to" in e else {})
+                        for e in st.get("edits", [])
+                    ]
+                }
+                for st in s["stages"]
+            ]
+            s = s | {"stages": stages}  # noqa: PLW2901
         out[k] = s
     return out
 
