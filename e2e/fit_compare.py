@@ -153,7 +153,9 @@ CASES = {
         ],
         theta=["k_Cytb6f", "k_ATPsynth", "k_leak"],
     ),
-    # a light protocol (SETs inside the run), continued in dim light
+    # a light protocol (SETs inside the run), continued in dim light;
+    # kf_atp_synthase is left out: the residual norm is the same to 8 digits
+    # for any value of it from 15 to 1e5
     "ebenhoeh2014": Case(
         slug="ebenhoeh2014",
         scenarios={
@@ -177,14 +179,14 @@ CASES = {
             ("low", [5.0, 10.0, 20.0, 25.0, 30.0, 40.0], ["ATP", "NADPH"]),
             ("dim", [45.0, 50.0, 60.0, 70.0], ["ATP", "Plastoquinone_oxidised"]),
         ],
-        theta=["kf_atp_synthase", "kcat_fnr", "kf_cyclic_electron_flow"],
+        theta=["kcat_fnr", "kf_cyclic_electron_flow"],
         true_factor=1.2,
     ),
     # a moving switch time: the first step lasts 18 kf_cyclic_electron_flow
     # (18 at θ0, 21.6 at θ_true), so the boundary crosses the observation at
     # 20 during the fit; MxlPy and mxlweb-core re-lower it at every θ (a
     # host experiment run on the C executor), next to a tree condition;
-    # kf_atp_synthase is left out: this design barely determines it
+    # kf_atp_synthase is left out as above
     "ebenhoeh2014-moving": Case(
         slug="ebenhoeh2014",
         scenarios=_MOVING,

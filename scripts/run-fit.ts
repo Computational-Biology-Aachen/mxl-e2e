@@ -87,6 +87,11 @@ async function run() {
     for (let used = 0; info === 5 && used < spec.maxIterations; used += 10) {
       info = radau._jacobian_chunk(10);
     }
+    // MINPACK's 1-4 are the converged ones; the parameters of a failed fit are
+    // only the last accepted point
+    if (info < 1 || info > 4) {
+      return { error: `the fit stopped with info ${info}` };
+    }
     radau._jacobian_get_params(p);
     return {
       theta: Array.from(
