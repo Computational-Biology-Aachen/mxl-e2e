@@ -6,7 +6,8 @@ arguments, gu2023/johnson2021 return plain dicts).
 
 Plus `array_intermediates`, the shared mxl-schemas fixture model with
 state-dependent array-valued derived quantities (ADR 0015), which no
-mxl-models model has yet.
+mxl-models model has yet, and `events`, a model of our own with every field of
+an event, which no mxl-models model has either.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import mxlmodels
+from mxlpy import Derived, KineticModelBuilder
 from mxlpy.serialize import model_from_dict
 
 if TYPE_CHECKING:
@@ -34,6 +36,91 @@ def get_array_intermediates() -> Model:
     return model_from_dict(fixtures["model"], data_file=fixtures["data"])
 
 
+def _decay(k: float, x: float) -> float:
+    return k * x
+
+
+def _minus(a: float, b: float) -> float:
+    return a - b
+
+
+def _add(a: float, b: float) -> float:
+    return a + b
+
+
+def _same(a: float) -> float:
+    return a
+
+
+def _half(a: float) -> float:
+    return a / 2
+
+
+def _below(a: float, b: float) -> bool:
+    return a < b
+
+
+def _inside(t: float, x: float, x_low: float) -> float:
+    return min(t - 4.0, x - x_low)
+
+
+def get_events() -> KineticModelBuilder:
+    """A dose, a threshold reset, a delayed parameter change and a cancelled event."""
+    return (
+        KineticModelBuilder()
+        .add_parameters(
+            {"k": 0.5, "dose": 3.0, "t dose": 1.5, "x_low": 0.6, "lag": 0.7}
+        )
+        .add_variables({"x": 2.0, "peak": 0.0, "n": 0.0})
+        .add_reaction("v", _decay, args=["k", "x"], stoichiometry={"x": -1})
+        .add_event(
+            "first dose",
+            _minus,
+            trigger_args=["time", "t dose"],
+            # peak reads the x this event sets
+            assignments={
+                "x": Derived(fn=_add, args=["x", "dose"]),
+                "peak": Derived(fn=_same, args=["x"]),
+            },
+            direction="rising",
+            once=True,
+        )
+        .add_event(
+            "reset",
+            _minus,
+            trigger_args=["x", "x_low"],
+            assignments={
+                "x": Derived(fn=_same, args=["dose"]),
+                "n": Derived(fn=_add, args=["n", "k"]),
+            },
+            direction="falling",
+            condition=Derived(fn=_below, args=["x", "x_low"]),
+            priority=2.0,
+        )
+        .add_event(
+            "slower",
+            _inside,
+            trigger_args=["time", "x", "x_low"],
+            assignments={"k": Derived(fn=_half, args=["k"])},
+            direction="rising",
+            once=True,
+            delay=Derived(fn=_same, args=["lag"]),
+            values_at="execution",
+            priority=Derived(fn=_same, args=["lag"]),
+        )
+        .add_event(
+            "cancelled",
+            _minus,
+            trigger_args=["x_low", "x"],
+            assignments={"n": Derived(fn=_same, args=["dose"])},
+            delay=0.25,
+            fire_at_initial_time=True,
+            persistent_trigger=False,
+            direction="rising",
+        )
+    )
+
+
 MODELS: dict[str, Callable[[], Model]] = {
     "array_intermediates": get_array_intermediates,
     "bellasio2019": mxlmodels.get_bellasio_2019,
@@ -42,6 +129,7 @@ MODELS: dict[str, Callable[[], Model]] = {
     "ebeling2026": mxlmodels.get_ebeling_2026,
     "ebenhoeh2014": mxlmodels.get_ebenhoeh2014,
     "elowitz2000_repressilator": mxlmodels.get_elowitz2000_repressilator,
+    "events": get_events,
     "fuente2024": mxlmodels.get_fuente_2024,
     "hahn1987": mxlmodels.get_hahn1987,
     "lam2026": mxlmodels.get_lam2026,

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     import pandas as pd
     from mxlpy import Model, Slider
+    from mxlpy.types import Event
 
 KINDS = ("parameters", "variables", "derived", "reactions", "readouts")
 RTOL = 1e-10
@@ -161,6 +162,54 @@ def args(ref: Model, other: Model, name_map: dict[str, str]) -> list[str]:
         if diffs:
             break
     return diffs
+
+
+def events(ref: Model, other: Model, name_map: dict[str, str]) -> list[str]:
+    """Same events: names, order, settings, and expressions at the sampled states."""
+    ref_events, other_events = ref.get_raw_events(), other.get_raw_events()
+    expected_names = [name_map[k] for k in ref_events]
+    if list(other_events) != expected_names:
+        return [f"events: {list(other_events)} != {expected_names}"]
+    diffs = []
+    states = [
+        (ref.get_args(y, t), other.get_args({name_map[k]: v for k, v in y.items()}, t))
+        for t, y in sample_states(ref)
+    ]
+    for (name, a), b in zip(ref_events.items(), other_events.values(), strict=True):
+        fields = (
+            "direction",
+            "once",
+            "fire_at_initial_time",
+            "values_at",
+            "persistent_trigger",
+        )
+        diffs.extend(
+            f"{name}.{field}: {getattr(b, field)!r}"
+            for field in fields
+            if getattr(a, field) != getattr(b, field)
+        )
+        targets = [name_map[k] for k in a.assignments]
+        if list(b.assignments) != targets:
+            diffs.append(f"{name}: targets {list(b.assignments)} != {targets}")
+            continue
+        for ref_args, other_args in states:
+            x, y = _event_values(a, ref_args), _event_values(b, other_args)
+            if not np.allclose(y, x, rtol=RTOL, atol=ATOL, equal_nan=True):
+                diffs.append(f"{name}: {y} != {x}")
+                break
+    return diffs
+
+
+def _event_values(event: Event, args: pd.Series) -> list[float]:
+    """Trigger, condition, delay, priority (NaN without) and each assignment's value."""
+    priority = event.evaluate_priority(args)
+    return [
+        event.evaluate_trigger(args),
+        event.evaluate_condition(args),
+        event.evaluate_delay(args),
+        np.nan if priority is None else priority,
+        *(fn.calculate(args) for fn in event.assignments.values()),
+    ]
 
 
 @dataclass(frozen=True)

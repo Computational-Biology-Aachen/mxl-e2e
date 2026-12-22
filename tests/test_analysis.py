@@ -82,3 +82,10 @@ def test_stage_chain_on_own_clocks(tmp_path: Path) -> None:
     worst, bad = analysis_compare.stage_chain_compared(tmp_path)
     assert not bad, bad
     assert worst <= analysis_compare.BOUND
+
+
+def test_events(tmp_path: Path) -> None:
+    """A model with events: MxlPy and mxlweb-core give the same rows, within BOUND."""
+    worst, bad = analysis_compare.events_compared(tmp_path)
+    assert not bad, bad
+    assert worst <= analysis_compare.BOUND

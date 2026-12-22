@@ -44,12 +44,15 @@ import numpy as np
 from mxlpy import analysis
 from mxlpy.analysis import _conditions
 from mxlpy.integrators import Native
+from mxlpy.meta import canonical_identifier_map
 from mxlpy.runners import KineticRunner
 
 from e2e.greensloth import GREENSLOTH_MODELS
+from e2e.models import get_events
 from e2e.pipeline import BUILD, ROOT, generate_ts
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     import pandas as pd
@@ -303,6 +306,23 @@ def _same_times(got: object, want: list[float]) -> bool:
     return t.shape == (len(want),) and bool(np.allclose(t, want, rtol=0, atol=1e-12))
 
 
+def _run_own(
+    slug: str, factory: Callable[[], mxlpy.Model], doc: dict[str, object], out: Path
+) -> dict[str, dict[str, list[float | None]]] | str:
+    """mxlweb-core's columns of `doc` on a model of our own, or what failed."""
+    model_dir = STAGES_MODELS / slug
+    generate_ts(factory, model_dir)
+    if (err := model_dir / "generate-error.txt").exists():
+        return f"model.ts: {err.read_text()}"
+    (model_dir / "validation.ts").write_text(
+        'import type { Validation } from "@computational-biology-aachen/mxlweb-core/analysis";\n\n'
+        f"export const validations: Validation[] = [{json.dumps(doc, indent=1)}];\n"
+    )
+    export([slug], models=STAGES_MODELS, out=out)
+    other = json.loads((out / slug / f"{doc['id']}.mxlweb.json").read_text())
+    return f"mxlweb-core: {other['error']}" if "error" in other else other
+
+
 def stage_chain_compared(out: Path = OUT) -> tuple[float, list[str]]:
     """`STAGES` on both sides: the max error over its columns and what misses.
 
@@ -310,18 +330,9 @@ def stage_chain_compared(out: Path = OUT) -> tuple[float, list[str]]:
     have every stage's rows at the shifted output times and meet `BOUND`
     against mxlweb-core in every column, the boundary rows included.
     """
-    model_dir = STAGES_MODELS / STAGES_SLUG
-    generate_ts(stage_model, model_dir)
-    if (err := model_dir / "generate-error.txt").exists():
-        return np.inf, [f"model.ts: {err.read_text()}"]
-    (model_dir / "validation.ts").write_text(
-        'import type { Validation } from "@computational-biology-aachen/mxlweb-core/analysis";\n\n'
-        f"export const validations: Validation[] = [{json.dumps(STAGES, indent=1)}];\n"
-    )
-    export([STAGES_SLUG], models=STAGES_MODELS, out=out)
-    other = json.loads((out / STAGES_SLUG / "stages.mxlweb.json").read_text())
-    if "error" in other:
-        return np.inf, [f"mxlweb-core: {other['error']}"]
+    other = _run_own(STAGES_SLUG, stage_model, STAGES, out)
+    if isinstance(other, str):
+        return np.inf, [other]
     cols = other["chain"]
 
     doc = {k: v for k, v in STAGES.items() if k != "plots"}
@@ -346,6 +357,39 @@ def stage_chain_compared(out: Path = OUT) -> tuple[float, list[str]]:
         worst, bad = max(worst, w), bad + b
     if not _same_times(cols.get("time", []), want):
         bad.append(f"mxlweb-core: output times {cols.get('time')} != {want}")
+    return worst, bad
+
+
+EVENTS_SLUG = "events"
+EVENTS: dict[str, object] = {
+    "id": "events",
+    "title": "A model with events",
+    "scenarios": {
+        "run": {"simulate": {"kind": "timeCourse", "tEval": _grid(12.0, 49)}},
+        "fast": {
+            "parameters": {"k": 0.9, "x_low": 0.8},
+            "simulate": {"kind": "timeCourse", "tEval": _grid(12.0, 49)},
+        },
+    },
+    "plots": [],
+}
+
+
+def events_compared(out: Path = OUT) -> tuple[float, list[str]]:
+    """`EVENTS` on both sides: the max error over its columns and what misses."""
+    other = _run_own(EVENTS_SLUG, get_events, EVENTS, out)
+    if isinstance(other, str):
+        return np.inf, [other]
+    doc = {k: v for k, v in EVENTS.items() if k != "plots"}
+    [a] = analysis.from_file({"kind": "analysis", "analyses": [doc]})
+    integrator = partial(Native, method="Radau", rtol=TOL, atol=TOL)
+    names = canonical_identifier_map(get_events().ids)
+    worst, bad = 0.0, []
+    for name, frame in analysis.execute(
+        get_events(), a, integrator=integrator
+    ).scenarios.items():
+        w, b = _frame_errors(name, frame.rename(columns=names), other[name])
+        worst, bad = max(worst, w), bad + b
     return worst, bad
 
 

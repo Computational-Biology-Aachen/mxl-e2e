@@ -14,6 +14,8 @@ End-to-end tests of the codegen pipeline between [MxlPy](https://github.com/Comp
 
 Besides the mxl-models models, `e2e/models.py` includes `array_intermediates`: mxl-schemas' shared array-model fixture (state-dependent array-valued derived quantities, ADR 0015), read with MxlPy's `.mxl.json` loader. That way both exporters are also checked on arrays that the right-hand side reduces.
 
+`events` is a model of our own with every field of an event (`tests/test_roundtrip.py::test_events` compares them), and `tests/test_analysis.py::test_events` runs it on both sides: every column within the 1e-7 bound of phase 3b.
+
 Both exporters map names through the same canonical identifier rules (mxl-schemas `v0/identifiers.json`), so the generated model's ids are `canonical_identifier_map(original.ids)`: `"CO2 (dissolved)"` becomes `CO2_dissolved`, with the original name kept as `display_name`.
 
 **Phase 2, green-sloth** (`tests/test_greensloth.py`): for every model in both collections, green-sloth's `model.ts` is generated from mxl-models (`uv run python -m e2e.regenerate_greensloth [slug ...]`), so the two are the same model. mxl-models is the single source, including the display names, sliders and units green-sloth shows. The test checks that the committed `model.ts` is still exactly what the codegen produces, comparing mxlweb-core's `buildMxlJson` of both files: values, expressions, stoichiometry, units, display/LaTeX names and sliders.

@@ -40,6 +40,11 @@ def test_args(roundtrip: RoundTrip) -> None:
     _check(compare.args(roundtrip.reference, roundtrip.generated, roundtrip.name_map))
 
 
+@pytest.mark.parametrize("roundtrip", ["events"], indirect=True)
+def test_events(roundtrip: RoundTrip) -> None:
+    _check(compare.events(roundtrip.reference, roundtrip.generated, roundtrip.name_map))
+
+
 @models("display_names")
 def test_display_names(roundtrip: RoundTrip) -> None:
     _check(
